@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Campus AR Guide</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mu:#5d6675;--ac:#0b6bcb;--bd:#d9dde4;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1218;--card:#181d26;--tx:#eef1f6;--mu:#98a2b3;--ac:#5aa9ff;--bd:#2a3140}}
+:root[data-theme=dark]{--bg:#0f1218;--card:#181d26;--tx:#eef1f6;--mu:#98a2b3;--ac:#5aa9ff;--bd:#2a3140}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px}
+h1{font-size:1.35rem;margin:0 0 4px}p.s{color:var(--mu);margin:0 0 14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mu);margin:8px 0 4px}
+select,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font:inherit}
+textarea{font:12px/1.4 ui-monospace,Menlo,monospace;min-height:180px}
+button{font:inherit;font-weight:600;padding:12px 14px;border-radius:10px;border:0;background:var(--ac);color:#fff;width:100%;margin-top:10px}
+button.g{background:transparent;color:var(--ac);border:1px solid var(--ac)}
+#nav{display:none;position:fixed;inset:0;background:#000;z-index:5;flex-direction:column}
+#nav video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#arrowWrap{position:absolute;left:0;right:0;top:34%;display:flex;justify-content:center}
+#arrow{width:150px;height:150px;transition:transform .15s linear;filter:drop-shadow(0 4px 8px #000a)}
+#info{position:absolute;left:0;right:0;bottom:0;padding:14px 14px calc(14px + env(safe-area-inset-bottom,0px));background:#000b;color:#fff}
+#info b{font-size:1.15rem}#info .row{display:flex;gap:8px}#info button{background:#ffffff22;color:#fff;margin-top:8px}
+#top{position:absolute;top:0;left:0;right:0;padding:calc(10px + env(safe-area-inset-top,0px)) 14px 10px;background:#000a;color:#fff;font-size:.9rem}
+.qr{display:inline-block;text-align:center;margin:6px;font-size:.8rem;color:var(--mu)}.qr svg,.qr img{width:110px;height:110px;background:#fff;padding:4px;border-radius:6px}
+#msg{color:var(--mu);font-size:.85rem;margin-top:8px}
+</style></head><body>
+<main>
+<h1>Campus AR Guide</h1>
+<p class="s">Scan a QR code on the wall, pick a lecture hall, follow the arrow.</p>
+<div class="card">
+<label for="start">Where are you? (or scan a QR code)</label><select id="start"></select>
+<label for="dest">Where do you want to go?</label><select id="dest"></select>
+<button id="go">Start navigation</button>
+<div id="msg"></div>
+</div>
+<div class="card"><b>Your campus map</b>
+<p class="s">Edit the JSON below. x = metres east, y = metres north. Edges connect nodes.</p>
+<textarea id="json" spellcheck="false"></textarea>
+<button class="g" id="apply">Apply map</button>
+<button class="g" id="qrs">Make QR codes to print</button>
+<div id="qrbox"></div></div>
+</main>
+<div id="nav">
+<video id="vid" playsinline muted></video>
+<div id="top"><span id="where"></span></div>
+<div id="arrowWrap"><svg id="arrow" viewBox="0 0 100 100"><path d="M50 6 L86 56 H62 V94 H38 V56 H14 Z" fill="#2ee6a6" stroke="#fff" stroke-width="4" stroke-linejoin="round"/></svg></div>
+<div id="info"><b id="step"></b><div id="sub"></div>
+<div class="row"><button id="here">I reached the next point</button><button id="stop">Stop</button></div></div>
+</div>
+<canvas id="cv" style="display:none"></canvas>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>
+const DEF={nodes:{ENT:{name:"Main entrance",x:0,y:0},J1:{name:"Corridor junction 1",x:0,y:20},J2:{name:"Corridor junction 2",x:25,y:20},LH1:{name:"Lecture Hall 1",x:25,y:32},LH2:{name:"Lecture Hall 2",x:42,y:20},LIB:{name:"Library",x:0,y:40}},edges:[["ENT","J1"],["J1","J2"],["J2","LH1"],["J2","LH2"],["J1","LIB"]]};
+let map=DEF;try{const s=localStorage.getItem("campusmap");if(s)map=JSON.parse(s)}catch(e){}
+const $=id=>document.getElementById(id);
+let cur=null,dest=null,route=[],heading=null,stream=null,scanning=false;
+function fill(){const o=Object.entries(map.nodes).map(([k,v])=>`<option value="${k}">${v.name||k}</option>`).join("");$("start").innerHTML=o;$("dest").innerHTML=o;$("json").value=JSON.stringify(map,null,1)}
+function adj(){const a={};for(const k in map.nodes)a[k]=[];for(const[p,q]of map.edges){a[p].push(q);a[q].push(p)}return a}
+function dist(a,b){const A=map.nodes[a],B=map.nodes[b];return Math.hypot(B.x-A.x,B.y-A.y)}
+function bearing(a,b){const A=map.nodes[a],B=map.nodes[b];return(Math.atan2(B.x-A.x,B.y-A.y)*180/Math.PI+360)%360}
+function path(s,t){const a=adj(),d={},pr={},q=new Set(Object.keys(map.nodes));for(const k of q)d[k]=Infinity;d[s]=0;
+while(q.size){let u=null;for(const k of q)if(u===null||d[k]<d[u])u=k;if(d[u]===Infinity)break;q.delete(u);if(u===t)break;
+for(const v of a[u]){const n=d[u]+dist(u,v);if(n<d[v]){d[v]=n;pr[v]=u}}}
+if(d[t]===Infinity)return null;const r=[t];while(r[0]!==s)r.unshift(pr[r[0]]);return r}
+$("apply").onclick=()=>{try{const m=JSON.parse($("json").value);if(!m.nodes||!m.edges)throw 0;map=m;try{localStorage.setItem("campusmap",JSON.stringify(m))}catch(e){}fill();$("msg").textContent="Map updated."}catch(e){$("msg").textContent="That JSON isn’t valid."}};
+$("qrs").onclick=()=>{if(typeof qrcode==="undefined"){$("qrbox").textContent="QR library didn’t load. Use any free QR generator and encode just the node ID (e.g. J1).";return}
+$("qrbox").innerHTML=Object.entries(map.nodes).map(([k,v])=>{const q=qrcode(0,"M");q.addData(k);q.make();return`<div class="qr">${q.createSvgTag(4,0)}<br>${k}<br>${v.name||""}</div>`}).join("")};
+function onHeading(e){let h=null;if(typeof e.webkitCompassHeading==="number")h=e.webkitCompassHeading;else if(e.alpha!==null&&e.absolute)h=(360-e.alpha)%360;if(h!==null){heading=h;draw()}}
+async function enableCompass(){try{if(typeof DeviceOrientationEvent!=="undefined"&&DeviceOrientationEvent.requestPermission){const r=await DeviceOrientationEvent.requestPermission();if(r!=="granted")return}
+addEventListener("deviceorientationabsolute",onHeading,true);addEventListener("deviceorientation",onHeading,true)}catch(e){}}
+function draw(){if(!route.length)return;const here=route[0];
+if(route.length===1){$("step").textContent="You’ve arrived at "+(map.nodes[here].name||here);$("sub").textContent="";$("arrow").style.display="none";return}
+$("arrow").style.display="";const nx=route[1],b=bearing(here,nx);const rot=heading===null?b:b-heading;
+$("arrow").style.transform=`rotate(${rot}deg)`;
+$("step").textContent="Head to "+(map.nodes[nx].name||nx)+" · "+Math.round(dist(here,nx))+" m";
+$("sub").textContent=(heading===null?"Compass not available, arrow shows direction from north. ":"")+"Total "+Math.round(route.slice(1).reduce((s,n,i)=>s+dist(route[i],n),0))+" m to "+(map.nodes[dest].name||dest);
+$("where").textContent="You are at: "+(map.nodes[here].name||here)}
+function setCur(id){cur=id;const r=path(cur,dest);if(!r){$("step").textContent="No route found";return}route=r;draw()}
+async function startCam(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});$("vid").srcObject=stream;await $("vid").play();scanning=true;scan()}catch(e){$("sub").textContent="Camera unavailable. The arrow still works without it."}}
+function scan(){if(!scanning)return;const v=$("vid"),c=$("cv");if(v.videoWidth&&typeof jsQR!=="undefined"){const w=320,h=Math.round(w*v.videoHeight/v.videoWidth);c.width=w;c.height=h;const x=c.getContext("2d",{willReadFrequently:true});x.drawImage(v,0,0,w,h);const r=jsQR(x.getImageData(0,0,w,h).data,w,h);
+if(r&&map.nodes[r.data]&&r.data!==cur){setCur(r.data);navigator.vibrate&&navigator.vibrate(80)}}
+setTimeout(scan,200)}
+$("go").onclick=async()=>{dest=$("dest").value;const s=$("start").value;if(s===dest){$("msg").textContent="Start and destination are the same.";return}
+await enableCompass();$("nav").style.display="flex";setCur(s);startCam()};
+$("here").onclick=()=>{if(route.length>1)setCur(route[1])};
+$("stop").onclick=()=>{scanning=false;if(stream)stream.getTracks().forEach(t=>t.stop());$("nav").style.display="none"};
+fill();
+</script></body></html>
